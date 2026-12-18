@@ -1,50 +1,34 @@
-# Marginal by Construction — code and results
+# Marginal by Construction — code, results and paper
 
-Code and aggregated results for
+Code and results for
 
-> **Marginal by Construction: Diagnosing and Fixing Conditional Miscalibration in Appearance-Based Gaze Estimation** (CVPR 2026 submission)
+> **Marginal by Construction: A Reproducible Audit of Post-hoc Calibration for Gaze Estimation**  
+> 石海燕 · CVPR 2026 submission
 
-The camera-ready PDF and its LaTeX source are part of the submission package; this repository holds the code, the figure script and every number that appears in the paper. No number is hand-edited: the tables are direct copies of the CSV files in `results/`, and the figures are regenerated from the per-sample test predictions.
+`Marginal_by_Construction_CVPR2026.pdf` is the current paper. The repository contains the original calibration harness and aggregated results (`code/`, `scripts/`, `results/`) and the additional experiments added in the revision (`revision_experiments.zip`).
 
 ## What is here
 
 | Path | Content |
 | --- | --- |
-| `code/lowparam.py` | the proposed 4-parameter-per-axis conditional recalibration layer (cross-fitted, ridge-shrunk toward the global warp) |
-| `scripts/make_paper_figs.py` | regenerates Fig. 1–3; also contains self-contained implementations of the uncalibrated interval rule and of the baseline isotonic PIT warp |
-| `results/lowparam_summary.csv` | the paper's small-budget table (20 subject-folds × 50 draws) |
-| `results/ours_vs_paper_summary.csv` | the same runs with min/max envelopes, plus the high-capacity variants discussed in the paper |
-| `figs/` | created on first run of the figure script |
+| `Marginal_by_Construction_CVPR2026.pdf` | final paper PDF |
+| `author-kit-CVPR2026-v1-latex-.zip` | LaTeX source for the final paper |
+| `revision_experiments.zip` | code, per-sample CSV results, figures and report for the revision experiments |
+| `code/lowparam.py` | original 4-parameter-per-axis conditional recalibration layer (cross-fitted, ridge-shrunk toward the global warp) |
+| `scripts/make_paper_figs.py` | regenerates the original reliability/budget figures; contains self-contained implementations of the interval rule and baseline isotonic PIT warp |
+| `results/` | aggregated CSV results for the original harness |
+| `requirements.txt` | Python dependencies |
 
-Dataset builders, the training loop and the full stability driver are thin wrappers around the public implementation of the audited paper (see *Attribution*); the parts that this paper contributes or changes are all here.
+## Summary of the audit
 
-## Two claims you can check without a GPU
+A shared monotone PIT warp applies one map to every subject: for fixed nominal levels, every interval width is the original predicted standard deviation multiplied by a level-specific factor shared across inputs. It therefore cannot reorder samples by uncertainty or repair miscalibration inside a subgroup. Moreover, CPE depends only on the multiset of PIT values and is blind to whether the predicted spread carries information about the error.
 
-**1. The isotonic PIT warp is a global rescaling.** For a shared monotone map R,
+The revision evaluates the original 4+4 affine layer and simpler alternatives on the official MPIIGaze three-fold test subjects (11 fold-subject clusters, with repeated calibration draws clustered by subject-fold and pitch/yaw macro-averaged). The main findings are:
 
-```
-q_p(x) = mu(x) + sigma(x) * Phi^{-1}(R(p))    =>    sigma_tilde(x) = c * sigma(x),  c > 0
-```
-
-so the uncertainty ranking cannot change and the interval geometry is fixed up to one scalar. `GlobalMap` in `scripts/make_paper_figs.py` implements the baseline in about ten lines; the reliability script reports Spearman(sigma, sigma_tilde) = 1.000000 in every subject-axis pair, an unchanged error-uncertainty correlation (EUC), and pixel-identical intervals scaled by c in [1.21, 2.09].
-
-**2. The calibration-error metric is blind to conditioning.** CPE depends only on the multiset of PIT values, not on which input produced each value. Replacing sigma(x) by a per-subject **constant** therefore passes the metric, and improves it in 8 of 16 subject-axis pairs — the degenerate model that a proper score is supposed to reject.
-
-## The main table
-
-Reproduce the middle column with `scripts/make_paper_figs.py` (it prints the CPE values) or read `results/lowparam_summary.csv`:
-
-| Budget | Method | CPE ↓ | worst-group CPE ↓ | MAE° ↓ | pinball ↓ | width₉₀ | ang. fail ↓ |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| — | uncalibrated | 0.2493 | 0.3010 | 5.408 | 0.02195 | 0.122 | — |
-| 50 | global warp (baseline) | **0.0587** | 0.1263 | 4.140 | 0.01601 | **0.177** | 11.0% |
-| 50 | ours, 4+4 params | 0.0761 | 0.1329 | 4.204 | 0.01519 | 0.198 | 13.1% |
-| 100 | global warp (baseline) | **0.0454** | 0.1157 | 4.114 | 0.01512 | **0.174** | 9.1% |
-| 100 | ours, 4+4 params | 0.0549 | **0.1108** | **4.041** | **0.01456** | 0.182 | **7.9%** |
-| 200 | global warp (baseline) | **0.0352** | 0.1082 | 4.096 | 0.01506 | **0.174** | 8.2% |
-| 200 | ours, 4+4 params | 0.0407 | **0.0983** | **3.980** | **0.01438** | 0.174 | **5.7%** |
-
-The losing column is kept on purpose: at 50 frames per subject the conditional layer is **not** competitive, and that is one of the paper's quantitative statements about sample complexity.
+- a simple conditional-bias baseline is overall better than the original 4+4 affine layer;
+- retraining with the correct Gaussian NLL removes systematic scale error but leaves the same ordering;
+- a high-capacity quantile-regression corrector improves MAE and pinball at 500 calibration frames, but it under-covers (90% coverage about 0.83) and has worse CPE;
+- split conformal and CQR attain nominal 95% coverage by widening intervals; local (scale-grouped) variants do not significantly improve worst-group coverage.
 
 ## Method in one equation
 
@@ -53,39 +37,44 @@ q_p(x) = mu(x) + sigma(x) * [ c(u) + s(u) * Phi^{-1}(R(p)) ]
 s(u) = exp(a + b u),    c(u) = c0 + d u,    u = std(log sigma)
 ```
 
-Four parameters per axis, fitted by a cross-fitted Gaussian NLL with a ridge penalty toward a=b=c0=d=0, which recovers the global warp **exactly**. Cross-fitting is not optional: if the isotonic map and the parameters are fitted on the same rows, the map absorbs the signal and the parameters collapse to zero.
+Four parameters per axis, fitted by a cross-fitted Gaussian NLL with a ridge penalty toward a=b=c0=d=0, which recovers the global warp exactly. Cross-fitting is not optional: if the isotonic map and the parameters are fitted on the same rows, the map absorbs the signal and the parameters collapse to zero.
+
+## Tests that do not require a GPU
+
+- **The isotonic PIT warp is a global rescaling.** For a shared monotone map R, `q_p(x) = mu(x) + sigma(x) * Phi^{-1}(R(p))`, so every fixed nominal interval width is proportional to `sigma(x)`. `GlobalMap` in `scripts/make_paper_figs.py` implements the baseline; the reliability script reports Spearman(sigma, sigma_tilde) = 1.000000 in every subject-axis pair.
+- **CPE is blind to conditioning.** Replacing `sigma(x)` by a per-subject constant and refitting the same isotonic map can still improve CPE; the paper reports this diagnostic explicitly.
 
 ## Quickstart
 
 ```bash
 pip install -r requirements.txt
 
-# figures (needs the per-sample Test_result.csv of each fold, see below)
+# original figures (needs the per-sample Test_result.csv of each fold)
 python scripts/make_paper_figs.py
 
 # paths are configurable
- RUNS_TPL="runs/MPII_R18_aleatoric_Fold_{f}/Test_result.csv" FIG_OUT=figs python scripts/make_paper_figs.py
+RUNS_TPL="runs/MPII_R18_aleatoric_Fold_{f}/Test_result.csv" FIG_OUT=figs python scripts/make_paper_figs.py
 ```
 
-The per-sample prediction files are what the inference pass of the training pipeline writes: one row per test sample with `Pred_1/2`, `Var_1/2`, `True_1/2`, `Head_1/2`, `Sharp_L/R` and `Subject`. Given those files, the script rebuilds the reliability curves and the budget figure exactly as printed in the paper.
+The revision experiments are in `revision_experiments.zip`; see `README.md` and `REVISION_REPORT.md` inside the archive for commands and full results.
 
 ## Reproducibility notes
 
-* Calibration is **per subject and out-of-sample**: calibration frames come from one half of the target subject, evaluation from the other half, which is never touched during fitting.
-* The stability harness fixes the evaluation half and resamples only the calibration subset, so the reported standard deviations are calibration noise, not evaluation noise.
-* Every checkpoint is selected by validation loss, with the same rule for all methods; the paper also reports how sensitive the result is to this choice (2.4× on CPE).
-* Two protocol artefacts are quantified in the paper and are worth remembering when comparing with published numbers: an 11-point coverage grid deflates CPE by sqrt(9/11) = 0.905 relative to the nine interior levels, and the published MPIIGaze folds differ in training-set size by a factor of 15.
+- Calibration is per subject and out-of-sample: calibration frames come from one half of the target subject, evaluation from the other half.
+- The stability harness fixes the evaluation half and resamples only the calibration subset; repeated draws are clustered by subject-fold and are not treated as independent subjects.
+- Every checkpoint is selected by validation loss with the same rule for all methods; the paper reports sensitivity to this choice.
+- Two protocol artefacts are quantified in the paper: an 11-point coverage grid deflates CPE by sqrt(9/11), and the published MPIIGaze folds differ in training-set size by a factor of 15.
 
 ## Attribution and licence
 
-MIT for this repository. The heteroscedastic regressor, the fold definitions and the baseline isotonic recalibration follow the public implementation of the audited paper (CVPR 2026); that upstream code is not redistributed here, and every difference is documented in Sections 3–4 of the paper.
+MIT for this repository. The heteroscedastic regressor, the fold definitions and the baseline isotonic recalibration follow the public implementation of the audited paper (CVPR 2026); that upstream code is not redistributed here.
 
 ## Citation
 
 ```bibtex
 @inproceedings{marginal2026,
-  title={Marginal by Construction: Diagnosing and Fixing Conditional Miscalibration in Appearance-Based Gaze Estimation},
-  author={Anonymous},
+  title={Marginal by Construction: A Reproducible Audit of Post-hoc Calibration for Gaze Estimation},
+  author={Shihaiyan},
   booktitle={CVPR},
   year={2026}
 }
